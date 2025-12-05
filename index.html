@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Ship Trajectory Anomaly Detection</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-sA+z0k6k9b4mX0kK9y3m2h7kz3mS8xk5s9bSxZ2j5mA=" crossorigin=""/>
+  <style>
+    /* ... your existing CSS (trimmed here to save space in the example) ... */
+    :root{--bg:#050816;--card-bg:#0f172a;--accent:#38bdf8;--accent-soft:rgba(56,189,248,0.15);--danger:#ef4444;--danger-soft:rgba(239,68,68,0.15);--success:#22c55e;--success-soft:rgba(34,197,94,0.15);--text-main:#e5e7eb;--text-muted:#9ca3af;--border:#1f2933;--shadow-soft:0 24px 40px rgba(15,23,42,0.7);--radius-lg:22px;--radius-pill:999px}*{box-sizing:border-box;margin:0;padding:0}body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at top,#1e293b 0,#020617 52%);color:var(--text-main);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}/* keep your other CSS rules here... */
+    .map-modal { position: fixed; inset: 4% 6%; background: rgba(3,7,15,0.95); border-radius: 14px; border:1px solid rgba(255,255,255,0.06); z-index: 9999; display: none; box-shadow: 0 8px 40px rgba(0,0,0,0.7) }
+    .map-header { display:flex; justify-content:space-between; align-items:center; padding: 10px 14px; color:var(--text-main) }
+    #ship-map { height: calc(100vh - 120px); border-bottom-left-radius:12px; border-bottom-right-radius:12px }
+    .map-close { background: transparent; border: 1px solid rgba(148,163,184,0.2); padding:6px 10px; border-radius:8px; cursor:pointer; color:var(--text-main) }
+    .open-map-btn { border-radius: 999px; padding:6px 12px; border:1px solid rgba(148,163,184,0.25); background: rgba(15,23,42,0.95); color:var(--text-muted); cursor:pointer }
+    .open-map-btn:disabled { opacity: 0.45; cursor: not-allowed }
+  </style>
+</head>
+<body>
+
+  <div class="app-container">
+
+    <!-- Left panel: Login -->
+    <div class="panel" id="login-panel">
+      <div class="panel-header">
+        <div class="logo-badge">
+          <span class="logo-dot"></span>
+          ShipGuard · ML Monitor
+        </div>
+        <span class="label-pill">Step 1 · Login</span>
+      </div>
+
+      <h1 class="panel-title">Sign in to ShipGuard</h1>
+      <p class="panel-subtitle">
+        Secure dashboard for monitoring ship trajectories. Use your credentials to access anomaly alerts.
+      </p>
+
+      <form id="login-form">
+        <div class="field-group">
+          <label for="email">Email</label>
+          <input id="email" type="email" placeholder="you@example.com" required />
+        </div>
+
+        <div class="field-group">
+          <label for="password">Password</label>
+          <input id="password" type="password" placeholder="••••••••" required />
+        </div>
+
+        <div class="login-footer">
+          <div class="remember-row">
+            <input id="remember" type="checkbox" />
+            <label for="remember" style="margin-bottom:0;">Remember me</label>
+          </div>
+          <button type="button" class="btn-ghost" style="font-size:11px;">Forgot password?</button>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="margin-top:14px;">
+          Continue to dashboard
+        </button>
+
+        <p class="hint">Demo mode: any email &amp; password will log in locally.</p>
+      </form>
+    </div>
+
+    <!-- Right panel: Dashboard -->
+    <div class="panel hidden" id="dashboard-panel">
+      <div class="top-bar">
+        <div>
+          <div class="logo-badge">
+            <span class="logo-dot"></span>
+            Real-time Trajectory Checker
+          </div>
+          <p class="panel-subtitle" style="margin-top:8px;margin-bottom:0;">
+            Enter a ship MMSI and the system will check its recent movement and anomaly status.
+          </p>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <button id="open-map-btn" class="open-map-btn" disabled>Open Map</button>
+          <div class="user-chip" id="user-chip">
+            <div class="user-avatar" id="user-avatar">U</div>
+            <span id="user-email">user@example.com</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="ship-form">
+        <div class="ship-form-grid">
+          <div>
+            <label for="ship-id">Ship ID (MMSI)</label>
+            <input id="ship-id" type="text" placeholder="e.g. 368368960" required />
+          </div>
+          <div>
+            <label for="time-window">Time window (optional, last N minutes)</label>
+            <input id="time-window" type="text" placeholder="e.g. 30" />
+          </div>
+          <div>
+            <button id="check-btn" class="btn btn-primary" type="button">
+              <span id="check-btn-text">Check Status</span>
+              <span id="check-btn-loading" class="loading-dot" style="display:none;"></span>
+            </button>
+          </div>
+        </div>
+        <div id="form-error" class="error-msg" style="display:none;"></div>
+      </div>
+
+      <div class="result-card" id="result-card">
+        <div>
+          <div class="result-heading">Ship status overview</div>
+          <p class="result-text" id="result-text">
+            Enter a ship ID and click “Check Status” to see movement and anomaly prediction.
+          </p>
+
+          <div class="pill-row">
+            <div class="pill" id="moving-pill">Movement: —</div>
+            <div class="pill" id="anomaly-pill">Anomaly: —</div>
+          </div>
+
+          <div class="pill-row">
+            <span class="badge badge-muted" id="confidence-badge">
+              <span class="badge-dot"></span>
+              Confidence: —
+            </span>
+          </div>
+        </div>
+
+        <div>
+          <div class="status-label">Prediction</div>
+          <div class="status-main" id="status-main">Awaiting input…</div>
+          <div class="status-sub" id="status-sub">
+            No ship selected yet. The model output will appear here after the next query.
+          </div>
+
+          <div class="metric-card" style="margin-top:10px;">
+            <div class="metric-row">
+              <span>Last checked MMSI</span>
+              <span id="metric-mmsi">—</span>
+            </div>
+            <div class="metric-row">
+              <span>Is moving?</span>
+              <span id="metric-moving">—</span>
+            </div>
+            <div class="metric-row">
+              <span>Anomaly probability</span>
+              <span id="metric-prob">—</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Map modal (hidden until used) -->
+  <div class="map-modal" id="map-modal" role="dialog" aria-hidden="true">
+    <div class="map-header">
+      <div style="font-weight:600;color:var(--text-main)">Ship path</div>
+      <div>
+        <button class="map-close" id="map-center-btn">Center</button>
+        <button class="map-close" id="map-close-btn">Close</button>
+      </div>
+    </div>
+    <div id="ship-map"></div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-o9N1j8s7kQf+g3Gi6mE6kNb3CscYb0nrd5x2Xo0o0mM=" crossorigin=""></script>
+
+  <script>
+    // --- Simple login handler (frontend-only demo) ---
+    const loginPanel = document.getElementById("login-panel");
+    const dashboardPanel = document.getElementById("dashboard-panel");
+    const loginForm = document.getElementById("login-form");
+    const userEmailSpan = document.getElementById("user-email");
+    const userAvatar = document.getElementById("user-avatar");
+
+    loginForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const email = document.getElementById("email").value.trim();
+      const pwd = document.getElementById("password").value.trim();
+      if (!email || !pwd) return;
+
+      userEmailSpan.textContent = email;
+      userAvatar.textContent = email[0]?.toUpperCase() || "U";
+
+      loginPanel.classList.add("hidden");
+      dashboardPanel.classList.remove("hidden");
+    });
+
+    // --- Ship status checker ---
+    const checkBtn = document.getElementById("check-btn");
+    const checkBtnText = document.getElementById("check-btn-text");
+    const checkBtnLoading = document.getElementById("check-btn-loading");
+
+    const resultText = document.getElementById("result-text");
+    const statusMain = document.getElementById("status-main");
+    const statusSub = document.getElementById("status-sub");
+    const movingPill = document.getElementById("moving-pill");
+    const anomalyPill = document.getElementById("anomaly-pill");
+    const confidenceBadge = document.getElementById("confidence-badge");
+
+    const metricMmsi = document.getElementById("metric-mmsi");
+    const metricMoving = document.getElementById("metric-moving");
+    const metricProb = document.getElementById("metric-prob");
+    const formError = document.getElementById("form-error");
+
+    const openMapBtn = document.getElementById("open-map-btn");
+
+    async function checkShipStatus() {
+      const shipIdInput = document.getElementById("ship-id");
+      const windowInput = document.getElementById("time-window");
+      const shipId = shipIdInput.value.trim();
+      const timeWindow = windowInput.value.trim();
+
+      formError.style.display = "none";
+      formError.textContent = "";
+
+      if (!shipId) {
+        formError.textContent = "Please enter a ship MMSI.";
+        formError.style.display = "block";
+        return;
+      }
+
+      // Show loading state
+      checkBtn.disabled = true;
+      checkBtnText.textContent = "Checking…";
+      checkBtnLoading.style.display = "inline-block";
+
+      try {
+        const resp = await fetch("http://localhost:8000/api/check_ship", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ship_id: shipId, time_window: timeWindow || null })
+        });
+
+        if (!resp.ok) {
+          const txt = await resp.text().catch(()=>null);
+          throw new Error("Server error: "+resp.status + (txt ? (" - " + txt) : ""));
+        }
+
+        const data = await resp.json();
+        updateUIWithResult(data);
+
+        // enable map since we have a successful result (store last MMSI)
+        localStorage.setItem("last_mmsi", shipId);
+        openMapBtn.disabled = false;
+      } catch (err) {
+        console.error(err);
+        formError.textContent = "Could not fetch prediction. Check backend is running and CORS is enabled on the API.";
+        formError.style.display = "block";
+      } finally {
+        checkBtn.disabled = false;
+        checkBtnText.textContent = "Check Status";
+        checkBtnLoading.style.display = "none";
+      }
+    }
+
+    function updateUIWithResult(data) {
+      const { ship_id, is_moving, status, anomaly_probability } = data || {};
+
+      const prob = anomaly_probability != null ? anomaly_probability : 0;
+      const probPct = (prob * 100).toFixed(1) + "%";
+
+      metricMmsi.textContent = ship_id || "—";
+      metricMoving.textContent = is_moving ? "Yes" : "No";
+      metricProb.textContent = prob ? probPct : "—";
+
+      movingPill.textContent = "Movement: " + (is_moving ? "Moving" : "Stopped");
+
+      confidenceBadge.classList.remove("badge-success","badge-danger","badge-muted");
+      statusMain.classList.remove("normal","anomaly","stopped");
+
+      if (!is_moving) {
+        statusMain.textContent = "Ship is stationary";
+        statusMain.classList.add("stopped");
+        statusSub.textContent = "The vessel is currently not moving in the selected time window.";
+        anomalyPill.textContent = "Anomaly: Not applicable";
+        confidenceBadge.classList.add("badge-muted");
+      } else if (status === "anomaly") {
+        statusMain.textContent = "Anomalous movement detected";
+        statusMain.classList.add("anomaly");
+        statusSub.textContent = "The trajectory shows unusual behaviour based on the ML model.";
+        anomalyPill.textContent = "Anomaly: YES";
+        confidenceBadge.classList.add("badge-danger");
+      } else {
+        statusMain.textContent = "Movement is normal";
+        statusMain.classList.add("normal");
+        statusSub.textContent = "No abnormal pattern was detected in the recent trajectory.";
+        anomalyPill.textContent = "Anomaly: NO";
+        confidenceBadge.classList.add("badge-success");
+      }
+
+      confidenceBadge.innerHTML = `<span class="badge-dot"></span> Confidence: ${prob ? probPct : "–"}`;
+
+      resultText.textContent = "Latest model prediction for MMSI " + (ship_id || "—") + " using recent AIS trajectory features.";
+    }
+
+    checkBtn.addEventListener("click", checkShipStatus);
+
+    // ------------ MAP logic --------------
+    let map, shipLayer;
+    const mapModal = document.getElementById("map-modal");
+    const mapCloseBtn = document.getElementById("map-close-btn");
+    const mapCenterBtn = document.getElementById("map-center-btn");
+
+    function createMapIfNeeded() {
+      if (map) return;
+      map = L.map("ship-map", { zoomControl:true });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      shipLayer = L.layerGroup().addTo(map);
+    }
+
+    function showMap() {
+      mapModal.style.display = "block";
+      mapModal.setAttribute("aria-hidden","false");
+      // ensure map invalidation after modal displayed
+      setTimeout(()=> { if(map) map.invalidateSize(); }, 200);
+    }
+    function closeMap() {
+      mapModal.style.display = "none";
+      mapModal.setAttribute("aria-hidden","true");
+    }
+
+    openMapBtn.addEventListener("click", async () => {
+      const mmsi = localStorage.getItem("last_mmsi") || document.getElementById("ship-id").value.trim();
+      if (!mmsi) { alert("No MMSI available. Please Check Status first."); return; }
+
+      createMapIfNeeded();
+      showMap();
+      await loadShipPathToMap(mmsi, document.getElementById("time-window").value || null);
+    });
+
+    mapCloseBtn.addEventListener("click", closeMap);
+    mapCenterBtn.addEventListener("click", ()=> {
+      if (!map) return;
+      map.fitBounds(shipLayer.getBounds(), { maxZoom: 14 });
+    });
+
+    async function loadShipPathToMap(mmsi, timeWindow) {
+      if (!mmsi) return;
+      // clear old
+      shipLayer.clearLayers();
+      try {
+        const url = new URL("http://localhost:8000/api/ship_path");
+        // we'll send params via POST (safer for large requests) but fallback to GET using query
+        const payload = { ship_id: String(mmsi), time_window: timeWindow ? Number(timeWindow) : null };
+        const resp = await fetch(url.toString(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!resp.ok) {
+          const txt = await resp.text().catch(()=>null);
+          throw new Error("Server returned "+resp.status + (txt ? (": "+txt) : ""));
+        }
+        const data = await resp.json();
+        const points = (data && data.points) ? data.points : [];
+
+        if (!points || points.length === 0) {
+          alert("No path points found for MMSI " + mmsi);
+          return;
+        }
+
+        // build polyline and emoji marker
+        const latlngs = points.map(p => [p.lat, p.lon]);
+        const poly = L.polyline(latlngs, { color: '#38bdf8', weight: 3, opacity: 0.9 }).addTo(shipLayer);
+
+        // ship emoji marker (DivIcon)
+        const last = latlngs[latlngs.length-1];
+        const shipIcon = L.divIcon({
+          className: 'ship-emoji-icon',
+          html: `<div style="font-size:28px; text-shadow: 0 1px 3px rgba(0,0,0,0.6)">🚢</div>`,
+          iconSize: [36,36],
+          iconAnchor: [18,18]
+        });
+        L.marker(last, { icon: shipIcon }).addTo(shipLayer);
+
+        // add small circle on start
+        L.circle(latlngs[0], { radius: 30, color:'#22c55e', fillOpacity:0.4 }).addTo(shipLayer);
+
+        // zoom/center to fit
+        map.fitBounds(shipLayer.getBounds(), { maxZoom: 14, padding: [30,30] });
+
+      } catch (err) {
+        console.error(err);
+        alert("Could not load ship path: " + err.message);
+      }
+    }
+
+    // enable open map button if we have last mmsi (when returning to page)
+    document.addEventListener("DOMContentLoaded", () => {
+      const last = localStorage.getItem("last_mmsi");
+      if (last) openMapBtn.disabled = false;
+    });
+
+  </script>
+</body>
+</html>
